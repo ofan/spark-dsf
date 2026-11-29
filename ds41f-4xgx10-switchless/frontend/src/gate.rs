@@ -5,7 +5,8 @@
 //! and stop"): `hold IDLE_S` succeeds only when no request is in flight or waiting and none has come
 //! for IDLE_S seconds, and from then on requests wait here; the engine stops, the job runs, and
 //! `release` once the ring is back lets them through as soon as the engine is connected again. A
-//! request in flight is never cut: the hold waits for it.
+//! request in flight is never cut: the hold waits for it. The optional read-only monitor additionally
+//! counts HTTP requests before admission and while their SSE worker still owns them.
 
 use crate::engine::EngineClient;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -26,6 +27,8 @@ struct State {
     closing: bool,
     in_flight: u32,
     waiting: u32,
+    http_active: u64,
+    http_started: u64,
     /// the last request's arrival, start or end, whether it passed or not
     last: Instant,
     /// since the start: requests that waited and passed, and those answered 503
@@ -48,6 +51,21 @@ impl Drop for Pass {
         let mut s = self.gate.st.lock().unwrap();
         s.in_flight -= 1;
         s.last = Instant::now();
+    }
+}
+
+/// Tracks a chat request before body extraction and through any detached SSE worker.
+/// This is observational only and does not participate in gate admission decisions.
+#[derive(Clone)]
+pub(crate) struct HttpWork {
+    _guard: Arc<HttpWorkInner>,
+}
+
+struct HttpWorkInner(Arc<Gate>);
+
+impl Drop for HttpWorkInner {
+    fn drop(&mut self) {
+        self.0.st.lock().unwrap().http_active -= 1;
     }
 }
 
@@ -80,13 +98,28 @@ pub enum Refused {
 impl Gate {
     pub fn new(hold: Duration) -> Arc<Gate> {
         Arc::new(Gate {
-            st: Mutex::new(State { held: None, closing: false, in_flight: 0, waiting: 0, last: Instant::now(), passed: 0, refused: 0 }),
+            st: Mutex::new(State { held: None, closing: false, in_flight: 0, waiting: 0, http_active: 0, http_started: 0, last: Instant::now(), passed: 0, refused: 0 }),
             hold,
         })
     }
 
     pub fn hold_limit(&self) -> Duration {
         self.hold
+    }
+
+    pub(crate) fn observe_http(self: &Arc<Gate>) -> HttpWork {
+        let mut s = self.st.lock().unwrap();
+        s.http_active += 1;
+        s.http_started += 1;
+        HttpWork { _guard: Arc::new(HttpWorkInner(self.clone())) }
+    }
+
+    fn drain_status(&self, connected: bool) -> String {
+        let s = self.st.lock().unwrap();
+        format!(
+            "in_flight {} waiting {} http_active {} http_started {} engine {}",
+            s.in_flight, s.waiting, s.http_active, s.http_started, connected as u8
+        )
     }
 
     /// Wait until the request may go to the engine: the ring is not lent and the engine is connected.
@@ -200,12 +233,22 @@ impl Gate {
 }
 
 /// Serve the admin socket (mode 600; one command per connection, one line back).
-pub async fn admin(gate: Arc<Gate>, engine: EngineClient, path: PathBuf) -> std::io::Result<()> {
-    // a socket left by an earlier run goes; anything else there is an error
-    match std::fs::symlink_metadata(&path) {
-        Ok(m) if m.file_type().is_socket() => std::fs::remove_file(&path)?,
-        Ok(_) => return Err(std::io::Error::other(format!("{} exists and is not a socket", path.display()))),
-        Err(_) => {}
+pub async fn admin(gate: Arc<Gate>, engine: EngineClient, path: PathBuf, read_only: bool) -> std::io::Result<()> {
+    if read_only {
+        // A private parent also protects the socket between bind and chmod. Do not replace a
+        // live (or stale) socket: require the operator to verify ownership and clean up first.
+        let parent = path.parent().ok_or_else(|| std::io::Error::other("socket needs a private parent directory"))?;
+        let m = std::fs::symlink_metadata(parent)?;
+        if !m.is_dir() || m.permissions().mode() & 0o777 != 0o700 {
+            return Err(std::io::Error::other("socket needs a private parent directory (mode 0700)"));
+        }
+    } else {
+        // Preserve the existing control socket lifecycle.
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_socket() => std::fs::remove_file(&path)?,
+            Ok(_) => return Err(std::io::Error::other(format!("{} exists and is not a socket", path.display()))),
+            Err(_) => {}
+        }
     }
     let l = UnixListener::bind(&path)?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
@@ -219,7 +262,9 @@ pub async fn admin(gate: Arc<Gate>, engine: EngineClient, path: PathBuf) -> std:
             let mut rd = BufReader::new(rd.take(256));
             let got = tokio::time::timeout(Duration::from_secs(5), rd.read_line(&mut line)).await;
             let reply = match got {
-                Ok(Ok(_)) => gate.command(line.trim(), engine.info().is_some()),
+                Ok(Ok(_)) if !read_only => gate.command(line.trim(), engine.info().is_some()),
+                Ok(Ok(_)) if line.trim() == "status" => gate.drain_status(engine.info().is_some()),
+                Ok(Ok(_)) => "error: read-only; expected status".into(),
                 _ => "error: no command".into(),
             };
             let _ = wr.write_all(format!("{reply}\n").as_bytes()).await;

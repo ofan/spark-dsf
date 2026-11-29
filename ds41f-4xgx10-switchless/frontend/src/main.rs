@@ -26,7 +26,8 @@ fn usage() -> ! {
       --protocol-error-dir DIR  opt-in private raw bytes and token ids on parser errors only;\n                                also DSFRONT_PROTOCOL_ERROR_DIR (off by default, may contain sensitive text)
       --hold-s N                while the engine is down (the ring lent, or a restart), a request
                                 waits this long (600), then is answered 503 with Retry-After: 60
-      --admin-socket PATH       commands from service.sh (mode 600): status, hold IDLE_S, release
+      --admin-socket PATH       Unix socket (mode 600): status, hold IDLE_S, release
+      --admin-read-only         allow only status; requires --admin-socket in a mode-0700 directory
       --table-file PATH         the session table, saved here at a stop and taken back at the next
                                 start (mode 600, in a directory of mode 700; it holds the
                                 conversations' text), so that the engine's kept sessions are found again
@@ -132,6 +133,11 @@ fn serve(args: &[String]) {
         std::process::exit(2);
     }
     let admin = opt(args, "--admin-socket");
+    let admin_read_only = args.iter().any(|arg| arg == "--admin-read-only");
+    if admin_read_only && admin.is_none() {
+        eprintln!("--admin-read-only requires --admin-socket PATH");
+        std::process::exit(2);
+    }
     let table = opt(args, "--table-file").map(std::path::PathBuf::from);
     let table_age_s = (parse_opt(args, "--table-days", 7f64) * 86400.0) as u64;
     let tok = std::sync::Arc::new(load_tokenizer(args));
@@ -146,7 +152,7 @@ fn serve(args: &[String]) {
         if let Some(path) = admin {
             let (gate, engine) = (app.gate.clone(), app.engine.clone());
             tokio::spawn(async move {
-                if let Err(e) = dsfront::gate::admin(gate, engine, path.clone().into()).await {
+                if let Err(e) = dsfront::gate::admin(gate, engine, path.clone().into(), admin_read_only).await {
                     eprintln!("admin socket {path}: {e}");
                     std::process::exit(1);
                 }

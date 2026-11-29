@@ -7,19 +7,20 @@
 
 use crate::encoding::{api_tool_name, encode_messages, Delta, EncodeOptions, Encoding, StreamParser, ThinkingMode};
 use crate::engine::{EngineClient, Event as EngineEvent};
-use crate::gate::{Gate, Pass, Refused, RETRY_AFTER_S};
+use crate::gate::{Gate, HttpWork, Pass, Refused, RETRY_AFTER_S};
 use crate::guard::{LoopGuard, StopMatcher, LINE_WINDOW_TOKENS};
 use crate::protocol::{DoneReason, Submit, FLAG_KEEP, FLAG_SEED};
 use crate::pyjson::truthy;
 use crate::session::SessionTable;
 use crate::tokenizer::{StreamDecoder, Tokenizer};
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{from_fn_with_state, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::Router;
+use axum::{Extension, Router};
 use serde_json::{json, Map, Value};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -119,9 +120,17 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/v1/models", get(models))
-        .route("/v1/chat/completions", post(chat))
+        .route("/v1/chat/completions", post(chat).route_layer(from_fn_with_state(app.clone(), observe_chat)))
         .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(app)
+}
+
+async fn observe_chat(State(app): State<Arc<App>>, mut req: Request, next: Next) -> Response {
+    let work = app.gate.observe_http();
+    req.extensions_mut().insert(work.clone());
+    let response = next.run(req).await;
+    drop(work);
+    response
 }
 
 fn now_secs() -> u64 {
@@ -875,7 +884,7 @@ async fn start_images(app: &Arc<App>, p: &Prepared, pass: Pass, info: crate::pro
     })
 }
 
-async fn chat(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> Response {
+async fn chat(State(app): State<Arc<App>>, Extension(work): Extension<HttpWork>, headers: HeaderMap, body: Bytes) -> Response {
     if let Err(r) = check_auth(&app, &headers) {
         return r;
     }
@@ -892,7 +901,7 @@ async fn chat(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> R
     // timeout sees bytes; refused, it ends with an error event. Anything else waits here, refused with
     // 503 and Retry-After.
     if p.stream && !app.gate.open(app.engine.info().is_some()) {
-        return stream(app, p, req, None);
+        return stream(app, p, req, None, work);
     }
     let pass = match app.gate.enter(&app.engine).await {
         Ok(pass) => pass,
@@ -903,7 +912,7 @@ async fn chat(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> R
         }
     };
     if p.stream {
-        return stream(app, p, req, Some(pass));
+        return stream(app, p, req, Some(pass), work);
     }
     let mut gen = match start(&app, &p, pass).await {
         Ok(g) => g,
@@ -958,9 +967,10 @@ fn dump(app: &App, req: &Value, p: &Prepared, gen: &Gen) {
 /// A streamed answer. Without a pass it waits at the gate first: the stream starts at once with a
 /// comment saying why, and a refusal (the hold limit, a shutdown) is its error event. Any stream gets
 /// a comment after KEEP_ALIVE without an event (waiting at the gate, or for a long prefill).
-fn stream(app: Arc<App>, p: Prepared, req: Value, pass: Option<Pass>) -> Response {
+fn stream(app: Arc<App>, p: Prepared, req: Value, pass: Option<Pass>, work: HttpWork) -> Response {
     let (tx, rx) = mpsc::channel::<Event>(256);
     tokio::spawn(async move {
+        let _work = work;
         let last = |e: ApiError| {
             let tx = tx.clone();
             async move {

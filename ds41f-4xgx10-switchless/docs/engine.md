@@ -989,6 +989,30 @@ engine/server/service.sh status                   # the state (lent?), dsfront's
   - The supervisor then stops the engine the way `stop` does: rank 0 first, then strays on every box.
     It unlocks the ring (`flock -u`), and the state becomes `lent`. An engine that is still starting
     finishes its start first.
+- **Read-only drain status.** An operator can start dsfront with
+  `--admin-socket /run/dsfront-admin/status.sock --admin-read-only`. Provision the
+  parent directory privately (mode 0700, owned by the serving account) before
+  starting dsfront; the Unix socket is mode 0600 and startup will not replace an
+  existing pathname in this mode. Run
+  `dsfront admin --socket /run/dsfront-admin/status.sock status` in the frontend's
+  mount namespace. `hold` and `release` are unavailable on this socket; existing
+  service.sh control sockets keep their command behavior.
+  - `in_flight` counts requests admitted at the engine gate (including image
+    encoding); `waiting` counts requests blocked at that gate. `http_active`
+    counts unfinished chat handlers from request headers through body reading,
+    parsing and any SSE worker. It overlaps both gate counts; do not sum them.
+  - `http_started` increases for every chat handler from this frontend start,
+    including bad requests. `engine` reports whether the engine is connected,
+    not whether it is idle.
+  - Zero frontend counts alone do not establish a drain. First fence all new
+    inference, including existing connections and local/operator paths. Then
+    check that this frontend generation has no new arrivals and that independent
+    rank and encoder checks also report idle. Work orphaned on a rank or the
+    encoder when a client disconnects need not appear in the frontend counts.
+  - For a host-only check, build dsfront with `cargo build --locked` from
+    `frontend/`, then run `python3 tools/test_drain_status.py target/debug/dsfront
+    --scratch <existing-private-scratch-dir>` in that directory. The test uses
+    a synthetic tokenizer and the mock engine; it does not qualify a live drain.
 - **Holding requests.** While the engine is down, lent or restarting after a failure, dsfront holds
   each new request at its gate (`frontend/src/gate.rs`).
   - The request goes on once the engine is connected and the gate is released.
