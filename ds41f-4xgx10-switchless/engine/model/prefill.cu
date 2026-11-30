@@ -495,7 +495,7 @@ void Model::Impl::ffn_p(int L, int M) {
   if (glp.on && glp.layer[L]) {
     // GLP: the layer's streams (hc_post only), the projection, then the next sublayer's input and mixes
     // from the projected streams (the same three pieces the single boundary makes of the unsteered row).
-    if (glp.alpha == 0.f) {  // zero-effect control keeps Pico's original fold
+    if (glp.alpha == 0.f) {  // zero-effect control keeps the original fold
       boundary_p(n, p.sub, p.mid, p.f_post, p.f_comb, p.pm, p.x, -1, 0, nullptr, nullptr, nullptr);
       ops::glp_steer(U(p.x), n, glp_dir + (size_t)L * kDim, glp_alpha, nL < 0 ? p.pm : nullptr,
                      nL < 0 ? U(p.yraw) : nullptr, st);

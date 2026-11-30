@@ -119,6 +119,10 @@ class Ring {
 
   // Host-side helpers over the bootstrap sockets (setup and tests only, ~100 µs).
   void barrier();
+  bool distributed() const;
+  // After device sync and while no new collectives can be submitted, prove the
+  // proxy has posted the final traffic and all local RC send queues completed.
+  void drain_ipc();
   void allgather_host(const void* mine, void* all, size_t n);  // all = 4 × n bytes, rank order
 
  private:

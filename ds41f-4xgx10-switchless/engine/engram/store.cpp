@@ -137,6 +137,7 @@ struct Store::Impl {
   std::atomic<uint32_t> futex_word{0};
   std::atomic<bool> sleeping{false}, stop{false};
   std::atomic<int> clear_state{0};
+  std::atomic<bool> drain_requested{false};
   std::thread worker;
 
   std::atomic<uint64_t> st_requests{0}, st_lookups{0}, st_hits{0}, st_joined{0}, st_reads{0}, st_bytes{0},
@@ -475,6 +476,13 @@ struct Store::Impl {
         clear_state.store(2, std::memory_order_release);
         continue;
       }
+      if (drain_requested.load(std::memory_order_seq_cst)) {
+        if (q_head.load(std::memory_order_relaxed) == q_tail.load(std::memory_order_acquire) && !unseen)
+          drain_requested.store(false, std::memory_order_release);
+        else if (unseen)
+          ring->submit(1);  // includes the padding CQEs which can outlive the last request
+        continue;
+      }
       const uint64_t t = now_ns();
       if (ka_ns && !ka_inflight && !n_inflight_reads && t - last_io >= ka_ns) {
         keepalive();
@@ -497,7 +505,7 @@ struct Store::Impl {
       const uint32_t v = futex_word.load(std::memory_order_seq_cst);
       sleeping.store(true, std::memory_order_seq_cst);
       if (q_tail.load(std::memory_order_seq_cst) == q_scan && !stop.load(std::memory_order_seq_cst) &&
-          clear_state.load(std::memory_order_seq_cst) != 1)
+          clear_state.load(std::memory_order_seq_cst) != 1 && !drain_requested.load(std::memory_order_seq_cst))
         syscall(SYS_futex, &futex_word, FUTEX_WAIT_PRIVATE, v, top, nullptr, 0);
       sleeping.store(false, std::memory_order_seq_cst);
       // `last` stays: a request that woke us counts as work on the next pass, a timeout does not
@@ -521,6 +529,13 @@ StoreStats Store::stats() const {
   s.evictions = impl_->st_evictions.load(std::memory_order_relaxed);
   s.pad_reads = impl_->st_pads.load(std::memory_order_relaxed);
   return s;
+}
+
+void Store::drain_requests() {
+  impl_->drain_requested.store(true, std::memory_order_seq_cst);
+  impl_->wake();
+  while (impl_->drain_requested.load(std::memory_order_acquire))
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
 }
 
 void Store::clear_cache() {

@@ -40,7 +40,7 @@ namespace {
 
 // Flags per buffer set, one cache line each. A/B: first and second half of a neighbour's direct write
 // (A is the half this rank relays onward, so it is sent first).
-enum FlagIdx { kFromPrevA, kFromPrevB, kFromNextA, kFromNextB, kOpp0, kOpp1, kPost, kFlagsPerParity = 8 };
+enum FlagIdx { kFromPrevA, kFromPrevB, kFromNextA, kFromNextB, kOpp0, kOpp1, kPost, kDrainMarker, kFlagsPerParity = 8 };
 
 // Byte offsets inside the region; identical on every rank, so remote address = peer base + offset.
 struct Layout {
@@ -134,9 +134,10 @@ struct Link {
   PeerInfo me{}, peer{};
   uint32_t max_inline = 0;
   int unsignaled = 0;
+  bool drain_marker_done = false;  // proxy thread only
 };
 
-enum WrKind : uint64_t { kWrDirect = 0, kWrRelayToPrev = 1, kWrRelayToNext = 2 };
+enum WrKind : uint64_t { kWrDirect = 0, kWrRelayToPrev = 1, kWrRelayToNext = 2, kWrDrainMarker = 3 };
 inline uint64_t wr_id(WrKind k, uint64_t seq) { return (uint64_t(k) << 56) | seq; }
 
 // ---------------------------------------------------------------- TCP bootstrap
@@ -391,6 +392,8 @@ struct Ring::Impl {
   unsigned int* d_counters = nullptr;
   std::thread proxy;
   std::atomic<bool> stop{false};
+  std::atomic<bool> drain_requested{false};
+  unsigned long long drain_seq = 0;  // handed from control thread to proxy by drain_requested
   // proxy state (proxy thread only, read racily by describe())
   uint64_t next_post = 1, next_relay_prev = 1, next_relay_next = 1;
   uint64_t done_relay_prev = 0, done_relay_next = 0;
@@ -405,6 +408,7 @@ struct Ring::Impl {
   void proxy_loop();
   bool post_chain(Link& l, ibv_send_wr* wrs, int n);
   int poll(Link& l);
+  void drain_link(Link& l);
   void post_direct(uint64_t seq, uint32_t n, uint32_t op);
   void post_relay(bool to_prev, uint64_t seq, uint32_t n, uint32_t op);
   void loopback_loop();
@@ -568,6 +572,17 @@ void Ring::barrier() {
   }
 }
 
+bool Ring::distributed() const { return impl_->opt.mode == Options::kRing; }
+
+void Ring::drain_ipc() {
+  if (!distributed()) return;
+  Impl& I = *impl_;
+  CUDA_CHECK(cudaMemcpy(&I.drain_seq, I.d_seq, sizeof I.drain_seq, cudaMemcpyDeviceToHost));
+  I.drain_requested.store(true, std::memory_order_release);
+  while (I.drain_requested.load(std::memory_order_acquire))
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
+}
+
 void Ring::allgather_host(const void* mine, void* all, size_t n) {
   Impl& I = *impl_;
   if (I.opt.mode != Options::kRing) {
@@ -616,6 +631,7 @@ int Ring::Impl::poll(Link& l) {
     uint64_t kind = wc[i].wr_id >> 56, seq = wc[i].wr_id & ((1ull << 56) - 1);
     if (kind == kWrRelayToPrev) done_relay_prev = seq;
     if (kind == kWrRelayToNext) done_relay_next = seq;
+    if (kind == kWrDrainMarker) l.drain_marker_done = true;
   }
   return n;
 }
@@ -690,6 +706,18 @@ struct Chain {
   }
 };
 }  // namespace
+
+// An ordered signaled write to a reserved, unused flag, behind every prior
+// direct/relay WR on this QP (including the normally unsignaled direct tail).
+void Ring::Impl::drain_link(Link& l) {
+  Chain c;
+  c.set_flag(l, 0, 0, 0, 0, L.flag(0, kDrainMarker));
+  c.wr[0].send_flags |= IBV_SEND_SIGNALED;
+  c.wr[0].wr_id = wr_id(kWrDrainMarker, 0);
+  l.drain_marker_done = false;
+  post_chain(l, c.wr, c.n);
+  while (!l.drain_marker_done) poll(l);
+}
 
 // This rank's contribution to collective seq goes to both neighbours (direct_segs). Each neighbour
 // relays part A onward to the opposite rank, so A is sent first, with its own flag. Large
@@ -826,6 +854,14 @@ void Ring::Impl::proxy_loop() {
     for (int d = 0; d < kDomains; d++) {
       if (poll(to_next[d])) worked = true;
       if (poll(to_prev[d])) worked = true;
+    }
+    if (drain_requested.load(std::memory_order_acquire) &&
+        next_post > drain_seq && next_relay_prev > drain_seq && next_relay_next > drain_seq) {
+      for (int d = 0; d < kDomains; ++d) {
+        drain_link(to_next[d]);
+        drain_link(to_prev[d]);
+      }
+      drain_requested.store(false, std::memory_order_release);
     }
     if (backoff_ns && ++rounds == 1024) {
       rounds = 0;

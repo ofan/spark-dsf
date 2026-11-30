@@ -859,5 +859,12 @@ Model::StateInfo Model::state_info(int h) const {
 }
 size_t Model::state_bytes() const { return d_->store_s ? d_->store_s->bytes : 0; }
 void Model::drain() { d_->drain(); }
+void Model::drain_evidence() {
+  d_->drain();
+  CUDA_CHECK(cudaDeviceSynchronize());
+  if (d_->store) d_->store->drain_requests();
+  if (d_->store_s && d_->store_s->disk) d_->store_s->disk->drain_writes();
+  if (d_->evidence_ring2) d_->evidence_ring2->drain_ipc();
+}
 
 }  // namespace model

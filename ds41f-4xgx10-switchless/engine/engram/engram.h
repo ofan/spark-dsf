@@ -140,6 +140,7 @@ class Store {
     }
   }
   StoreStats stats() const;  // approximate while requests are in flight
+  void drain_requests();     // retire all requests submitted by the control thread
   void clear_cache();        // drop every cached row (between benchmarks); call when idle
   const Split& split() const;
 

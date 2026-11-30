@@ -48,6 +48,7 @@ class SpillFile {
   void wait(uint64_t seq);
   // Every write so far in the file and on the disk (fdatasync): before a planned stop's index.
   void sync();
+  void drain_writes() { wait(seq_); }  // complete worker writes, without a new durability operation
   // The file stays when this is destroyed: a planned stop kept sessions in it.
   void keep() { keep_ = true; }
   // `bytes` of the file at `off` to device memory at dst, queued on st (the read itself is done when

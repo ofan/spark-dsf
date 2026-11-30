@@ -46,11 +46,13 @@
 // whose store reused those files reads them back in (load_kept), and the front-end's session ids find
 // their sessions as before the stop.
 #include "server/serve.h"
+#include "server/drain_status.h"
 #include "server/snapshot_policy.h"
 
 #include <poll.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -132,6 +134,7 @@ struct Conn {
 using ConnP = std::shared_ptr<Conn>;
 
 struct Request {
+  drain::Requests::Lease drain_lease;
   ConnP conn;
   fe::SubmitHeader h{};
   std::vector<int32_t> stop, prompt;
@@ -220,6 +223,19 @@ class Io {
     }
     wcv_.notify_one();
   }
+  // This is a second line of defense behind the independent admission fence:
+  // a pending accept, a partial/current frame, an unread frame, a writer, or
+  // buffered rank output makes the receipt unavailable. Never read the stream here.
+  std::optional<uint64_t> drain_idle() {
+    std::scoped_lock l(rmu_, mu_, wmu_);
+    if (reading_ || writing_ || !ev_.empty() || !out_.empty()) return {};
+    pollfd fds[] = {{lfd_, POLLIN, 0}, {cur_fd_, POLLIN, 0}};
+    if (poll(fds, 2, 0) != 0) return {};
+    int bytes = 0;
+    if (cur_fd_ >= 0 && (ioctl(cur_fd_, TIOCOUTQ, &bytes) != 0 || bytes != 0)) return {};
+    return ingress_epoch_;
+  }
+  drain::Requests& drain_requests() { return requests_; }
   static bool cancelled(const Request& r) {
     if (r.conn->dead || g_stop) return true;  // a stopping server ends the request in flight
     std::lock_guard<std::mutex> l(r.conn->mu);
@@ -238,6 +254,7 @@ class Io {
 
  private:
   void push(Event&& e) {
+    if (!e.release) e.rq.drain_lease = drain::Requests::Lease(requests_);
     {
       std::lock_guard<std::mutex> l(mu_);
       ev_.push_back(std::move(e));
@@ -320,6 +337,11 @@ class Io {
     while (!stop_) {
       pollfd fds[2] = {{lfd_, POLLIN, 0}, {cur ? cur->fd : -1, POLLIN, 0}};
       if (poll(fds, 2, 200) <= 0) continue;
+      {
+        std::lock_guard<std::mutex> l(rmu_);
+        reading_ = true;
+        ++ingress_epoch_;
+      }
       if (fds[0].revents & POLLIN) {
         const int fd = accept4(lfd_, nullptr, nullptr, SOCK_CLOEXEC);
         if (fd >= 0) {
@@ -328,12 +350,15 @@ class Io {
           send(cur, hello_);
           std::printf("serve: front-end connected\n");
         }
-        continue;
-      }
-      if (cur && fds[1].revents && !frame(cur)) {
+      } else if (cur && fds[1].revents && !frame(cur)) {
         cur->kill();
         cur.reset();
         std::printf("serve: front-end disconnected\n");
+      }
+      {
+        std::lock_guard<std::mutex> l(rmu_);
+        cur_fd_ = cur ? cur->fd : -1;
+        reading_ = false;
       }
     }
     if (cur) cur->kill();
@@ -346,10 +371,15 @@ class Io {
         std::unique_lock<std::mutex> l(wmu_);
         wcv_.wait(l, [&] { return stop_ || !out_.empty(); });
         if (stop_) return;
+        writing_ = true;
         f = std::move(out_.front());
         out_.pop_front();
       }
       if (!f.first->dead && !write_all(f.first->fd, f.second.data(), f.second.size())) f.first->kill();
+      {
+        std::lock_guard<std::mutex> l(wmu_);
+        writing_ = false;
+      }
     }
   }
 
@@ -357,10 +387,16 @@ class Io {
   std::vector<char> hello_;
   int lfd_ = -1;
   std::atomic<bool> stop_{false};
+  std::mutex rmu_;
+  bool reading_ = false;
+  int cur_fd_ = -1;
+  uint64_t ingress_epoch_ = 0;
   std::mutex mu_;
   std::condition_variable cv_;
+  drain::Requests requests_;  // outlives the leases held in ev_
   std::deque<Event> ev_;
   std::mutex wmu_;
+  bool writing_ = false;
   std::condition_variable wcv_;
   std::deque<std::pair<ConnP, std::vector<char>>> out_;
   std::thread rd_, wr_;
@@ -479,6 +515,22 @@ class Server {
   void loop() {
     while (!g_stop) {
       sweep();
+      status_.prove([this] {
+        return drain::probe(io_.drain_requests(), [this]() -> std::optional<uint64_t> {
+          const drain::SchedulerWork work{ready_.size(), held_.size(), wait_.size(), rot_.size(),
+                                          flying_.size(), later_.size(), g_stop};
+          if (!work.empty()) return {};
+          return io_.drain_idle();
+        }, [this] {
+          wd_.started = now_s();
+          Cmd c{};
+          c.op = kCmdDrainEvidence;
+          bcast(ring_, c);
+          const auto peers = drain_evidence(m_, ring_);
+          wd_.started = 0;
+          return drain::acknowledgement(peers);
+        });
+      });
       Event e;
       if (!ready_.empty()) {
         Request rq = std::move(ready_.front());
@@ -916,6 +968,7 @@ class Server {
     f.sp.n_top = (h.flags & fe::kFlagLogprobs) ? (int32_t)std::min<uint32_t>(h.n_top_logprobs, model::ops::kTopLogprobs) : 0;
     f.sp.seed = (h.flags & fe::kFlagSeed) ? h.seed : rng_();
     flying_.insert(h.session_id);
+    f.rq.drain_lease.start();
     if (go(f, false)) {  // it decodes in the next run, first
       f.t_paused = now_s();
       rot_.push_front(std::move(f));
@@ -1572,6 +1625,7 @@ class Server {
   Watchdog& wd_;
   const ServeOptions& o_;
   Io& io_;
+  drain::Socket status_{"/run/dsfront-admin", "rank-drain.sock", io_.drain_requests()};
   const size_t budget_;  // the store's bytes kept between requests (the rest: room for the next one)
   std::map<uint64_t, Session> sess_;
   std::vector<uint64_t> slot_;  // the session whose working state each slot holds (0: none)

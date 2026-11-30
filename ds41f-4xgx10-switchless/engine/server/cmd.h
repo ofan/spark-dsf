@@ -3,6 +3,7 @@
 // sessions' state operations).
 #pragma once
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -68,6 +69,7 @@ enum : int32_t {
   // vision (docs/vision.md): n image spans for the prefill chunks that follow (Model::set_images; n = 0 clears
   // them); their bounds (int32 lo[n], hi[n]) and rows (bf16 [rows][5120]) follow as payloads
   kCmdImages = 21,
+  kCmdDrainEvidence = 22,  // observe only: device/IPC completion on all ranks
 };
 enum : uint32_t { kPfSample = 1, kPfCed = 2 };  // kPfCed: a CED chunk (Model::prefill's ced, docs/ced.md)
 struct Cmd {
@@ -112,6 +114,8 @@ struct Cmd {
 };
 
 Cmd bcast(comm::Ring& ring, const Cmd& mine);
+struct DrainPeer { uint64_t pid, generation; };
+std::array<DrainPeer, comm::kRanks> drain_evidence(model::Model& m, comm::Ring& ring);
 // c's state operations, on every rank before c's own work, with the sessions c uses pinned in the
 // store until the next command: its operations', its handle and the slots' (model.h state_pin)
 void apply_ops(model::Model& m, const Cmd& c);

@@ -5,6 +5,7 @@
 
 #include <pthread.h>
 #include <sched.h>
+#include <sys/random.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -729,12 +730,34 @@ std::vector<DecodeEnd> spec_batch_loop(model::Model& m, const Cmd& c, const std:
   return end;
 }
 
+std::array<DrainPeer, comm::kRanks> drain_evidence(model::Model& m, comm::Ring& ring) {
+  m.drain_evidence();
+  ring.drain_ipc();
+  static const DrainPeer self = [] {
+    DrainPeer p{uint64_t(getpid()), 0};
+    if (getrandom(&p.generation, sizeof p.generation, 0) != sizeof p.generation || p.generation == 0)
+      die("serve: no generation for drain evidence");
+    return p;
+  }();
+  std::array<DrainPeer, comm::kRanks> peers{};
+  // Each participant enters this collective only after its own completion checks.
+  if (ring.distributed()) ring.allgather_host(&self, peers.data(), sizeof self);
+  else peers[0] = self;
+  return peers;
+}
+
 void follow(model::Model& m, comm::Ring& ring, Watchdog& wd, int rank) {
   bool prof = false;
   int32_t sampled[model::kMaxRows];
   for (;;) {
     const Cmd c = bcast(ring, Cmd{});
     if (c.op == kCmdStop) break;
+    if (c.op == kCmdDrainEvidence) {
+      wd.started = now_s();
+      (void)drain_evidence(m, ring);
+      wd.started = 0;
+      continue;
+    }
     NVTX_RANGE("cmd %d pos0 %d rows %d n %d", c.op, c.pos0, c.rows, c.n);
     if ((c.flags & model::kFlagProfile) && !prof) {
       CUDA_CHECK(cudaProfilerStart());

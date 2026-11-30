@@ -314,6 +314,7 @@ struct Model::Impl {
   }
 
   // ---- chunks of many rows (prefill.cu) -----------------------------------------------------
+  comm::Ring* evidence_ring2 = nullptr;  // optional wave-probe IPC channel
   void prefill_alloc(comm::Ring* ring = nullptr);
   void prefill_engram(int a, int M, int set);  // the Engram lookups of positions [a, a + M) (hist's tokens)
   void engram_apply_p(int L, int M, int set);

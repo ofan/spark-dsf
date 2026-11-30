@@ -315,6 +315,7 @@ class Model {
   size_t state_bytes() const;                  // device memory the store holds
   // Wait for everything queued.
   void drain();
+  void drain_evidence();  // all CUDA streams and asynchronous inference I/O, not just step stream
 
   // launch + wait: sampled [R] (host) gets the chosen token of each row, the same everywhere.
   void step(const Ctl& c, int32_t* sampled, Sink* sink = nullptr);
