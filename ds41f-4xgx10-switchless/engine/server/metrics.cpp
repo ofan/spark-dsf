@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-namespace pico::metrics {
+namespace spark_dsf::metrics {
 namespace {
 std::string escape(const std::string& s) {
   if(s.size()>256) throw std::invalid_argument("metrics model name exceeds 256 bytes");
@@ -89,26 +89,26 @@ Endpoint::~Endpoint() {
 std::string Endpoint::render() const {
   std::ostringstream o; o<<std::setprecision(15);
   auto scalar=[&](const char* n,const char* type,const char* help,double value,const std::string& extra="") {
-    o<<"# HELP pico:"<<n<<' '<<help<<"\n# TYPE pico:"<<n<<' '<<type<<"\npico:"<<n<<'{'<<labels_<<extra<<"} "<<value<<'\n';
+    o<<"# HELP \"spark-dsf:"<<n<<"\" "<<help<<"\n# TYPE \"spark-dsf:"<<n<<"\" "<<type<<"\n{\"spark-dsf:"<<n<<"\","<<labels_<<extra<<"} "<<value<<'\n';
   };
   auto gauge=[&](const char* n,const char* help,const Atomic& a) { scalar(n,"gauge",help,read(a)); };
   auto counter=[&](const char* n,const char* help,const Atomic& a) { scalar(n,"counter",help,read(a)); };
   scalar("metrics_heartbeat_timestamp_seconds","gauge","Endpoint loop wall time; NOT inference health.",read(heartbeat_)/1e6);
   scalar("process_start_time_seconds","gauge","Native telemetry initialization wall time.",started_/1e6);
   gauge("initialization_state","0 loading; 1 ready; 2 stopping.",registry.initialization);
-  o<<"# HELP pico:inference_progress_timestamp_seconds Last completed owner boundary; idle need not advance.\n# TYPE pico:inference_progress_timestamp_seconds gauge\n";
+  o<<"# HELP \"spark-dsf:inference_progress_timestamp_seconds\" Last completed owner boundary; idle need not advance.\n# TYPE \"spark-dsf:inference_progress_timestamp_seconds\" gauge\n";
   const char* phases[]={"scheduler","prefill","decode"};
-  for(size_t i=0;i<3;++i) o<<"pico:inference_progress_timestamp_seconds{"<<labels_<<",phase=\""<<phases[i]<<"\"} "<<read(registry.progress[i])/1e6<<'\n';
+  for(size_t i=0;i<3;++i) o<<"{\"spark-dsf:inference_progress_timestamp_seconds\","<<labels_<<",phase=\""<<phases[i]<<"\"} "<<read(registry.progress[i])/1e6<<'\n';
   scalar("kv_cache_usage_available","gauge","Zero: no vLLM block-pool equivalent; kv_cache_usage_perc intentionally absent.",0);
   gauge("slots_active","Entries participating in decode (including teacher forcing and draining rows); zero outside decode.",registry.slots);
   gauge("slots_capacity","Configured logical session slots.",registry.slots_capacity);
   gauge("context_capacity_tokens","Sum of configured slot context limits; not physical KV bytes.",registry.context_capacity);
-  o<<"# HELP pico:session_usage_bytes Logical allocated snapshot bytes; not active KV.\n# TYPE pico:session_usage_bytes gauge\n"
-   <<"# HELP pico:session_capacity_bytes Reserved snapshot capacity.\n# TYPE pico:session_capacity_bytes gauge\n";
-  o<<"pico:session_usage_bytes{"<<labels_<<",tier=\"memory\"} "<<read(registry.memory_bytes)<<'\n'
-   <<"pico:session_usage_bytes{"<<labels_<<",tier=\"ssd\"} "<<read(registry.ssd_bytes)<<'\n'
-   <<"pico:session_capacity_bytes{"<<labels_<<",tier=\"memory\"} "<<read(registry.memory_capacity)<<'\n'
-   <<"pico:session_capacity_bytes{"<<labels_<<",tier=\"ssd\"} "<<read(registry.ssd_capacity)<<'\n';
+  o<<"# HELP \"spark-dsf:session_usage_bytes\" Logical allocated snapshot bytes; not active KV.\n# TYPE \"spark-dsf:session_usage_bytes\" gauge\n"
+   <<"# HELP \"spark-dsf:session_capacity_bytes\" Reserved snapshot capacity.\n# TYPE \"spark-dsf:session_capacity_bytes\" gauge\n";
+  o<<"{\"spark-dsf:session_usage_bytes\","<<labels_<<",tier=\"memory\"} "<<read(registry.memory_bytes)<<'\n'
+   <<"{\"spark-dsf:session_usage_bytes\","<<labels_<<",tier=\"ssd\"} "<<read(registry.ssd_bytes)<<'\n'
+   <<"{\"spark-dsf:session_capacity_bytes\","<<labels_<<",tier=\"memory\"} "<<read(registry.memory_capacity)<<'\n'
+   <<"{\"spark-dsf:session_capacity_bytes\","<<labels_<<",tier=\"ssd\"} "<<read(registry.ssd_capacity)<<'\n';
   gauge("sessions","Snapshot records across both tiers, including empty records.",registry.sessions);
   scalar("session_observed_timestamp_seconds","gauge","Last owner-published snapshot store state.",read(registry.state_observed)/1e6);
   // Logical requests exist only on rank zero. Followers must not duplicate them.
@@ -121,22 +121,22 @@ std::string Endpoint::render() const {
   counter("prefix_cache_queries_total","Prompt positions considered once per initial reuse plan.",registry.prompt);
   counter("prefix_cache_hits_total","Prompt positions reused by the initial plan; token-weighted, not requests.",registry.reused);
   counter("prefill_tokens_total","Logical prompt positions completed, including resume recomputation, excluding reused positions.",registry.prefilled);
-  o<<"# HELP pico:request_success_total Successful terminal core requests by reason; context is separate.\n# TYPE pico:request_success_total counter\n";
+  o<<"# HELP \"spark-dsf:request_success_total\" Successful terminal core requests by reason; context is separate.\n# TYPE \"spark-dsf:request_success_total\" counter\n";
   const char* reasons[]={"stop","length","context","cancelled","error","unknown"};
-  for(size_t i=0;i<2;++i) o<<"pico:request_success_total{"<<labels_<<",finished_reason=\""<<reasons[i]<<"\"} "<<read(registry.outcomes[i])<<'\n';
-  o<<"# HELP pico:requests_finished_total All terminal core outcomes.\n# TYPE pico:requests_finished_total counter\n";
-  for(size_t i=0;i<6;++i) o<<"pico:requests_finished_total{"<<labels_<<",finished_reason=\""<<reasons[i]<<"\"} "<<read(registry.outcomes[i])<<'\n';
+  for(size_t i=0;i<2;++i) o<<"{\"spark-dsf:request_success_total\","<<labels_<<",finished_reason=\""<<reasons[i]<<"\"} "<<read(registry.outcomes[i])<<'\n';
+  o<<"# HELP \"spark-dsf:requests_finished_total\" All terminal core outcomes.\n# TYPE \"spark-dsf:requests_finished_total\" counter\n";
+  for(size_t i=0;i<6;++i) o<<"{\"spark-dsf:requests_finished_total\","<<labels_<<",finished_reason=\""<<reasons[i]<<"\"} "<<read(registry.outcomes[i])<<'\n';
   auto hist=[&](const char* name,const char* help,const Histogram& h) {
-    o<<"# HELP pico:"<<name<<' '<<help<<"\n# TYPE pico:"<<name<<" histogram\n";
+    o<<"# HELP \"spark-dsf:"<<name<<"\" "<<help<<"\n# TYPE \"spark-dsf:"<<name<<"\" histogram\n";
     uint64_t count=0;
     for(size_t i=0;i<h.bins.size();++i) {
       count+=read(h.bins[i]);
-      o<<"pico:"<<name<<"_bucket{"<<labels_<<",le=\"";
+      o<<"{\"spark-dsf:"<<name<<"_bucket\","<<labels_<<",le=\"";
       if(i<bounds_us.size()) o<<bounds_us[i]/1e6; else o<<"+Inf";
       o<<"\"} "<<count<<'\n';
     }
-    o<<"pico:"<<name<<"_count{"<<labels_<<"} "<<count<<'\n'
-     <<"pico:"<<name<<"_sum{"<<labels_<<"} "<<read(h.sum_us)/1e6<<'\n';
+    o<<"{\"spark-dsf:"<<name<<"_count\","<<labels_<<"} "<<count<<'\n'
+     <<"{\"spark-dsf:"<<name<<"_sum\","<<labels_<<"} "<<read(h.sum_us)/1e6<<'\n';
   };
   hist("time_to_first_token_seconds","Socket receipt to first accepted token enqueue, including queue.",registry.ttft);
   hist("request_time_per_output_token_seconds","(DONE time - first token) / (output tokens - 1); requests with >=2 outputs.",registry.tpot);
@@ -169,7 +169,7 @@ void Endpoint::run() {
           std::string body=metrics?render():(live?"ok\n":"not found\n");
           if(body.size()>(256u<<10)) { drop(c); continue; }
           c.output=std::string("HTTP/1.1 ")+(metrics||live?"200 OK":"404 Not Found")+
-            "\r\nContent-Type: text/plain; version=0.0.4; charset=utf-8\r\nConnection: close\r\nContent-Length: "+std::to_string(body.size())+"\r\n\r\n"+body;
+            "\r\nContent-Type: text/plain; version=0.0.4; escaping=allow-utf-8; charset=utf-8\r\nConnection: close\r\nContent-Length: "+std::to_string(body.size())+"\r\n\r\n"+body;
         }
       }
       if(c.fd>=0&&(events&POLLOUT)&&!c.output.empty()) {
@@ -192,4 +192,4 @@ void Endpoint::run() {
   }
   for(auto& c:clients) drop(c);
 }
-} // namespace pico::metrics
+} // namespace spark_dsf::metrics

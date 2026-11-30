@@ -31,14 +31,14 @@ namespace {
 struct PublishStore {
   Model::Impl& m;
   ~PublishStore() {
-    auto& t = pico::metrics::registry;
+    auto& t = spark_dsf::metrics::registry;
     const auto* s = m.store_s.get();
-    pico::metrics::set(t.memory_bytes, s ? s->bytes : 0);
-    pico::metrics::set(t.memory_capacity, s ? s->pool.size : 0);
-    pico::metrics::set(t.ssd_bytes, s ? s->dbytes : 0);
-    pico::metrics::set(t.ssd_capacity, s && s->disk ? s->dpool.size : 0);
-    pico::metrics::set(t.sessions, s ? s->sess.size() : 0);
-    pico::metrics::set(t.state_observed, pico::metrics::wall_us());
+    spark_dsf::metrics::set(t.memory_bytes, s ? s->bytes : 0);
+    spark_dsf::metrics::set(t.memory_capacity, s ? s->pool.size : 0);
+    spark_dsf::metrics::set(t.ssd_bytes, s ? s->dbytes : 0);
+    spark_dsf::metrics::set(t.ssd_capacity, s && s->disk ? s->dpool.size : 0);
+    spark_dsf::metrics::set(t.sessions, s ? s->sess.size() : 0);
+    spark_dsf::metrics::set(t.state_observed, spark_dsf::metrics::wall_us());
   }
 };
 

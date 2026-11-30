@@ -572,7 +572,7 @@ void mem_report(int rank, const char* when) {
 int main(int argc, char** argv) {
   setvbuf(stdout, nullptr, _IOLBF, 0);
   const Args a = parse(argc, argv);
-  pico::metrics::Endpoint telemetry(a.metrics_listen, a.metrics_model, a.rank, a.metrics_cpu);
+  spark_dsf::metrics::Endpoint telemetry(a.metrics_listen, a.metrics_model, a.rank, a.metrics_cpu);
   const double t0 = now_s();
   std::printf("rank %d (%s): the fleet file %s; weights %s", a.rank, comm::fleet(a.fleet).rank[a.rank].name.c_str(),
               comm::fleet(a.fleet).file.c_str(), a.weights.c_str());
@@ -735,18 +735,18 @@ int main(int argc, char** argv) {
     }
   }
   ring.barrier();
-  pico::metrics::set(pico::metrics::registry.initialization, 1);
-  pico::metrics::set(pico::metrics::registry.slots_capacity, m.slots());
+  spark_dsf::metrics::set(spark_dsf::metrics::registry.initialization, 1);
+  spark_dsf::metrics::set(spark_dsf::metrics::registry.slots_capacity, m.slots());
   uint64_t metrics_context = 0;
   for (int slot = 0; slot < m.slots(); ++slot) metrics_context += m.slot_ctx(slot);
-  pico::metrics::set(pico::metrics::registry.context_capacity, metrics_context);
+  spark_dsf::metrics::set(spark_dsf::metrics::registry.context_capacity, metrics_context);
   pin_self(15);
   mem_report(a.rank, ("ready after " + std::to_string((int)(now_s() - t0)) + " s").c_str());
 
   Watchdog wd(a.step_timeout_s, ring);
   if (a.rank != 0) {  // follow rank 0
     follow(m, ring, wd, a.rank);
-    pico::metrics::set(pico::metrics::registry.initialization, 2);
+    spark_dsf::metrics::set(spark_dsf::metrics::registry.initialization, 2);
     mem_report(a.rank, "done");
     return 0;
   }
@@ -773,7 +773,7 @@ int main(int argc, char** argv) {
     so.profile_from_req = a.profile_from_req;
     std::copy(a.spec_row_ms, a.spec_row_ms + model::ops::kDrafts + 1, so.spec_row_ms);
     const int rc = serve(m, ring, wd, so);
-    pico::metrics::set(pico::metrics::registry.initialization, 2);
+    spark_dsf::metrics::set(spark_dsf::metrics::registry.initialization, 2);
     mem_report(a.rank, "stopped");
     return rc;
   }

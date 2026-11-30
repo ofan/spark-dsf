@@ -5,7 +5,7 @@
 #include <iostream>
 #include <thread>
 #include <vector>
-using namespace pico::metrics;
+using namespace spark_dsf::metrics;
 uint64_t count(const Histogram& h) {
   uint64_t n=0; for(const auto& b:h.bins) n+=read(b); return n;
 }
@@ -50,9 +50,9 @@ int main(int argc, char**) {
   Endpoint ep("", "a\"b\\c\nd", 0);
   const auto text=ep.render();
   assert(text.find("model_name=\"a\\\"b\\\\c\\nd\"")!=std::string::npos);
-  assert(text.find("pico:kv_cache_usage_perc{")==std::string::npos);
+  assert(text.find("{\"spark-dsf:kv_cache_usage_perc\",")==std::string::npos);
   assert(text.size()<(256<<10));
   Endpoint follower("", "test", 1);
-  assert(follower.render().find("pico:generation_tokens_total{")==std::string::npos);
+  assert(follower.render().find("{\"spark-dsf:generation_tokens_total\",")==std::string::npos);
   std::cout<<"PASS histogram boundaries, 16-writer accounting, exactly-once lifecycle, follower exclusion, labels, response budget\n";
 }

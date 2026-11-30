@@ -3,7 +3,7 @@
 // The recorded Owen v1 image uses BF16 post_streams (MUL then four FMAs), then
 // 320 threads per stream with two contiguous groups of 8 columns per thread.
 // The active fold is reconstructed from the reduced BF16 write and original
-// residual, not Pico's differently associated baseline fold. OFF/alpha0 retain
+// residual, not the differently associated baseline fold. OFF/alpha0 retain
 // the baseline path. See glp_math.h and tests/glp_math_test.cpp.
 #include <cuda_runtime.h>
 

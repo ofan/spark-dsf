@@ -3,7 +3,7 @@
 #include <atomic>
 #include <string>
 #include <thread>
-namespace pico::metrics {
+namespace spark_dsf::metrics {
 // Configured once before the listener starts. The caller retains ownership until workers stop.
 class Endpoint {
  public:
@@ -22,4 +22,4 @@ class Endpoint {
   std::atomic<bool> stop_{false};
   std::thread thread_;
 };
-} // namespace pico::metrics
+} // namespace spark_dsf::metrics

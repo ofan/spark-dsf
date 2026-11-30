@@ -38,7 +38,7 @@ impl Histogram {
     fn render(&self, out: &mut String, name: &str, labels: &str, help: &str) {
         writeln!(
             out,
-            "# HELP pico:{name} {help}\n# TYPE pico:{name} histogram"
+            "# HELP \"spark-dsf:{name}\" {help}\n# TYPE \"spark-dsf:{name}\" histogram"
         )
         .unwrap();
         let mut count = 0;
@@ -47,11 +47,11 @@ impl Histogram {
             let le = BOUNDS
                 .get(i)
                 .map_or_else(|| "+Inf".into(), |v| (*v as f64 / 1e6).to_string());
-            writeln!(out, "pico:{name}_bucket{{{labels},le=\"{le}\"}} {count}").unwrap();
+            writeln!(out, "{{\"spark-dsf:{name}_bucket\",{labels},le=\"{le}\"}} {count}").unwrap();
         }
         writeln!(
             out,
-            "pico:{name}_count{{{labels}}} {count}\npico:{name}_sum{{{labels}}} {}",
+            "{{\"spark-dsf:{name}_count\",{labels}}} {count}\n{{\"spark-dsf:{name}_sum\",{labels}}} {}",
             self.sum.load(Relaxed) as f64 / 1e6
         )
         .unwrap();
@@ -111,7 +111,7 @@ fn render(model: &str, started: u64, heartbeat: u64) -> String {
     let mut scalar = |name: &str, kind: &str, help: &str, value: f64| {
         writeln!(
             o,
-            "# HELP pico:{name} {help}\n# TYPE pico:{name} {kind}\npico:{name}{{{labels}}} {value}"
+            "# HELP \"spark-dsf:{name}\" {help}\n# TYPE \"spark-dsf:{name}\" {kind}\n{{\"spark-dsf:{name}\",{labels}}} {value}"
         )
         .unwrap();
     };
@@ -194,24 +194,24 @@ fn render(model: &str, started: u64, heartbeat: u64) -> String {
         "Socket connect / connection failures.",
         M.connection_errors.load(Relaxed) as f64,
     );
-    writeln!(o,"# HELP pico:frontend_http_responses_total Chat response headers by status class; SSE errors may follow a 2xx header.\n# TYPE pico:frontend_http_responses_total counter").unwrap();
+    writeln!(o,"# HELP \"spark-dsf:frontend_http_responses_total\" Chat response headers by status class; SSE errors may follow a 2xx header.\n# TYPE \"spark-dsf:frontend_http_responses_total\" counter").unwrap();
     for (i, v) in M.http_status.iter().enumerate() {
         writeln!(
             o,
-            "pico:frontend_http_responses_total{{{labels},status_class=\"{}xx\"}} {}",
+            "{{\"spark-dsf:frontend_http_responses_total\",{labels},status_class=\"{}xx\"}} {}",
             i + 1,
             v.load(Relaxed)
         )
         .unwrap();
     }
-    writeln!(o,"# HELP pico:frontend_engine_finished_total Terminal engine events, including synthesized disconnect errors.\n# TYPE pico:frontend_engine_finished_total counter").unwrap();
+    writeln!(o,"# HELP \"spark-dsf:frontend_engine_finished_total\" Terminal engine events, including synthesized disconnect errors.\n# TYPE \"spark-dsf:frontend_engine_finished_total\" counter").unwrap();
     for (n, v) in ["stop", "length", "context", "cancelled", "error", "unknown"]
         .iter()
         .zip(&M.engine_done)
     {
         writeln!(
             o,
-            "pico:frontend_engine_finished_total{{{labels},finished_reason=\"{n}\"}} {}",
+            "{{\"spark-dsf:frontend_engine_finished_total\",{labels},finished_reason=\"{n}\"}} {}",
             v.load(Relaxed)
         )
         .unwrap();
@@ -272,7 +272,7 @@ impl Endpoint {
         let signal = stop.clone();
         // Handshake makes affinity failure a startup error, not an unnoticed degraded endpoint.
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let thread=std::thread::Builder::new().name("pico-metrics".into()).spawn(move || {
+        let thread=std::thread::Builder::new().name("spark-dsf-metrics".into()).spawn(move || {
             if let Err(e)=pin_housekeeping() {let _=tx.send(Err(e)); return;}
             let _=tx.send(Ok(()));
             let started=now_us();
@@ -305,7 +305,7 @@ impl Endpoint {
                         let body=if metrics {render(&model,started,heartbeat)} else if live {"ok\n".into()} else {"not found\n".into()};
                         if body.len()>(256<<10) {return false;}
                         let status=if metrics||live {"200 OK"} else {"404 Not Found"};
-                        c.output=format!("HTTP/1.1 {status}\r\nContent-Type: text/plain; version=0.0.4; charset=utf-8\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).into_bytes();
+                        c.output=format!("HTTP/1.1 {status}\r\nContent-Type: text/plain; version=0.0.4; escaping=allow-utf-8; charset=utf-8\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",body.len()).into_bytes();
                     }
                     match c.s.write(&c.output[c.sent..]) {
                         Ok(0)=>false, Ok(n)=>{c.sent+=n;c.sent<c.output.len()},

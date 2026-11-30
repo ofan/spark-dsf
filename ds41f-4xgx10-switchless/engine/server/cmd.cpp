@@ -24,8 +24,8 @@ namespace srv {
 
 std::vector<double> g_t_wait, g_t_late, g_t_launch;
 struct MetricsSlots {
-  explicit MetricsSlots(uint64_t n) { pico::metrics::set(pico::metrics::registry.slots, n); }
-  ~MetricsSlots() { pico::metrics::set(pico::metrics::registry.slots, 0); }
+  explicit MetricsSlots(uint64_t n) { spark_dsf::metrics::set(spark_dsf::metrics::registry.slots, n); }
+  ~MetricsSlots() { spark_dsf::metrics::set(spark_dsf::metrics::registry.slots, 0); }
 };
 
 double now_s() {
@@ -205,7 +205,7 @@ DecodeEnd spec_loop(model::Model& m, const Cmd& c, Watchdog& wd, const OnSample&
     wd.started = now_s();
     const model::SampleOut& o = m.wait(first + i);
     wd.started = 0;
-    pico::metrics::progress(pico::metrics::Decode);
+    spark_dsf::metrics::progress(spark_dsf::metrics::Decode);
     g_t_wait.push_back(now_s());
     if (i + 1 < launched) m.engram_late(o.next_pos0, o.next_rows, o.next_tok);  // step i + 1's rows
     g_t_late.push_back(now_s());
@@ -295,7 +295,7 @@ DecodeEnd decode_loop(model::Model& m, const Cmd& c, Watchdog& wd, const OnSampl
     wd.started = now_s();
     const model::SampleOut& o = m.wait(first + i);
     wd.started = 0;
-    pico::metrics::progress(pico::metrics::Decode);
+    spark_dsf::metrics::progress(spark_dsf::metrics::Decode);
     g_t_wait.push_back(now_s());
     const int32_t t = o.row[0].token;
     if (on) on(i, o, 0);
@@ -397,7 +397,7 @@ std::vector<BatchEnd> batch_loop(model::Model& m, const Cmd& c, const std::vecto
     wd.started = now_s();
     const model::SampleOut& o = m.wait(s.id);
     wd.started = 0;
-    pico::metrics::progress(pico::metrics::Decode);
+    spark_dsf::metrics::progress(spark_dsf::metrics::Decode);
     g_t_wait.push_back(now_s());
     std::vector<int> row_of(n, -1);  // entry -> its row in this step
     for (int r = 0; r < s.R; ++r) row_of[s.ent[r]] = r;
@@ -434,7 +434,7 @@ std::vector<BatchEnd> batch_loop(model::Model& m, const Cmd& c, const std::vecto
         if (live[k] && !ending[k]) ++left, k1 = k;
       if (left == 1) stop(k1, kEndPause);
     }
-    pico::metrics::set(pico::metrics::registry.slots,
+    spark_dsf::metrics::set(spark_dsf::metrics::registry.slots,
         std::count(live.begin(), live.end(), char(1)));
     launch();
     g_t_launch.push_back(now_s());
@@ -496,7 +496,7 @@ std::vector<float> batch_tf_loop(model::Model& m, const Cmd& c, const std::vecto
     }
     if (!b.R) break;
     // Count participating entries, not rows: one teacher-forced entry can have G rows.
-    pico::metrics::set(pico::metrics::registry.slots, b.nsess);
+    spark_dsf::metrics::set(spark_dsf::metrics::registry.slots, b.nsess);
     b.flags = c.flags;
     b.sink = sink;
     wd.started = now_s();
@@ -652,7 +652,7 @@ std::vector<DecodeEnd> spec_batch_loop(model::Model& m, const Cmd& c, const std:
     wd.started = now_s();
     const model::SampleOut& o = m.wait(s.id);
     wd.started = 0;
-    pico::metrics::progress(pico::metrics::Decode);
+    spark_dsf::metrics::progress(spark_dsf::metrics::Decode);
     g_t_wait.push_back(now_s());
     for (int k = 0; k < n; ++k) {  // each entry's next rows, the device's choice
       if (!s.on[k]) continue;
@@ -734,7 +734,7 @@ std::vector<DecodeEnd> spec_batch_loop(model::Model& m, const Cmd& c, const std:
     }
     bool any = false;
     for (int k = 0; k < n; ++k) any |= on_now(k);
-    pico::metrics::set(pico::metrics::registry.slots,
+    spark_dsf::metrics::set(spark_dsf::metrics::registry.slots,
         std::count(live.begin(), live.end(), char(1)));
     if (q.empty() && any) {  // not queued ahead: the rows are known now, its lookups go at once
       launch(false, false);
@@ -753,9 +753,9 @@ void follow(model::Model& m, comm::Ring& ring, Watchdog& wd, int rank) {
   int32_t sampled[model::kMaxRows];
   for (;;) {
     const Cmd c = bcast(ring, Cmd{});
-    pico::metrics::progress(pico::metrics::Scheduler);
+    spark_dsf::metrics::progress(spark_dsf::metrics::Scheduler);
     if (c.op == kCmdStop) {
-      pico::metrics::set(pico::metrics::registry.initialization, 2);
+      spark_dsf::metrics::set(spark_dsf::metrics::registry.initialization, 2);
       break;
     }
     NVTX_RANGE("cmd %d pos0 %d rows %d n %d", c.op, c.pos0, c.rows, c.n);
@@ -802,12 +802,12 @@ void follow(model::Model& m, comm::Ring& ring, Watchdog& wd, int rank) {
       const uint64_t n = run_prefill(m, c);
       if (n != ~0ull) m.wait(n);
       m.drain();
-      pico::metrics::progress(pico::metrics::Prefill);
+      spark_dsf::metrics::progress(spark_dsf::metrics::Prefill);
       wd.started = 0;
     } else if (c.op == kCmdRows) {
       wd.started = now_s();
       m.wait(run_rows(m, c));
-      pico::metrics::progress(pico::metrics::Prefill);
+      spark_dsf::metrics::progress(spark_dsf::metrics::Prefill);
       wd.started = 0;
     } else if (c.op != kCmdState) {
       die("rank %d: unknown command %d", rank, c.op);

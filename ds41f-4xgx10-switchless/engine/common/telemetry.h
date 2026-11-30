@@ -5,7 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstddef>
-namespace pico::metrics {
+namespace spark_dsf::metrics {
 static_assert(std::atomic<uint64_t>::is_always_lock_free, "telemetry requires lock-free 64-bit atomics");
 using Atomic = std::atomic<uint64_t>;
 inline uint64_t wall_us() {
@@ -77,4 +77,4 @@ struct RequestMetrics {
   }
 };
 inline void progress(Phase p) { set(registry.progress[p], wall_us()); }
-} // namespace pico::metrics
+} // namespace spark_dsf::metrics

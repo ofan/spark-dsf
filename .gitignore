@@ -9,3 +9,6 @@ __pycache__/
 # never commit secrets
 *.key
 .env
+
+/.tmp/
+/.worktrees/

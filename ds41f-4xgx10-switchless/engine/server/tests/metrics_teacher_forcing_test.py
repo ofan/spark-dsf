@@ -30,7 +30,7 @@ prelude = r'''
 #include <iostream>
 #include <stdexcept>
 #include <vector>
-using namespace pico::metrics;
+using namespace spark_dsf::metrics;
 namespace model {
 namespace ops { constexpr int kMaxSess=16; }
 constexpr int kMaxSessRows=16, kMaxRows=256;
@@ -48,9 +48,9 @@ struct Model {
     assert(read(registry.slots)==unsigned(b.nsess));
     Endpoint ep("", "teacher-forcing-test", 0);
     const auto text=ep.render();
-    assert(text.find("pico:slots_active{model_name=\"teacher-forcing-test\",rank=\"0\"} "+
+    assert(text.find("{\"spark-dsf:slots_active\",model_name=\"teacher-forcing-test\",rank=\"0\"} "+
                      std::to_string(b.nsess)+"\n")!=std::string::npos);
-    assert(text.find("# HELP pico:slots_active Entries participating in decode (including teacher forcing and draining rows); zero outside decode.\n")!=std::string::npos);
+    assert(text.find("# HELP \"spark-dsf:slots_active\" Entries participating in decode (including teacher forcing and draining rows); zero outside decode.\n")!=std::string::npos);
     active.push_back(b.nsess); rows.push_back(b.R);
     return 0;
   }

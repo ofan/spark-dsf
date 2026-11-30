@@ -10,7 +10,7 @@ proc=subprocess.Popen([a.fixture,'--serve'],stdout=subprocess.PIPE,text=True)
 try:
     port=int(proc.stdout.readline()); url=f'http://127.0.0.1:{port}/metrics'
     times=[]; observed=[]; start=time.monotonic()
-    prefix='pico:frontend_' if a.frontend else 'pico:'
+    prefix='spark-dsf:frontend_' if a.frontend else 'spark-dsf:'
     for i in range(a.seconds):
         time.sleep(max(0,start+i-time.monotonic()))
         t=time.monotonic()
@@ -19,7 +19,7 @@ try:
             text=r.read().decode()
         times.append(time.monotonic()-t)
         families=list(text_string_to_metric_families(text))
-        samples={s.name: s.value for f in families for s in f.samples if s.name.startswith('pico:')}
+        samples={s.name: s.value for f in families for s in f.samples if s.name.startswith('spark-dsf:')}
         for f in families:
             for s in f.samples:
                 assert 'model_name' in s.labels, s
@@ -41,13 +41,13 @@ try:
     heartbeat=prefix+'metrics_heartbeat_timestamp_seconds'
     assert observed[-1][heartbeat]>observed[0][heartbeat]
     if not a.frontend:
-        assert observed[-1]['pico:time_to_first_token_seconds_count']==16
-        assert observed[-1]['pico:request_queue_time_seconds_count']==16
-        assert observed[-1]['pico:request_time_per_output_token_seconds_count']==16
-        terminal=[s for f in families for s in f.samples if s.name=='pico:requests_finished_total']
+        assert observed[-1]['spark-dsf:time_to_first_token_seconds_count']==16
+        assert observed[-1]['spark-dsf:request_queue_time_seconds_count']==16
+        assert observed[-1]['spark-dsf:request_time_per_output_token_seconds_count']==16
+        terminal=[s for f in families for s in f.samples if s.name=='spark-dsf:requests_finished_total']
         assert sum(s.value for s in terminal)==19
         assert next(s.value for s in terminal if s.labels['finished_reason']=='error')==1
-        phase=[s for f in families for s in f.samples if s.name=='pico:inference_progress_timestamp_seconds' and s.labels['phase']=='decode'][0]
+        phase=[s for f in families for s in f.samples if s.name=='spark-dsf:inference_progress_timestamp_seconds' and s.labels['phase']=='decode'][0]
         assert observed[-1][heartbeat]-phase.value>120
     print(json.dumps({'endpoint':'frontend' if a.frontend else 'rank','kind':'CPU synthetic producer-stall only; NOT GPU qualification',
         'scrapes':len(times),'successes':len(times),'failures':0,'p99_ms':1000*p99,'max_ms':1000*max(times),

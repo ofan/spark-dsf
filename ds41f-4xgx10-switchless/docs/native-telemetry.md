@@ -1,7 +1,7 @@
 # Native telemetry: as-built contract and qualification gates
 
 Status: **implemented r3 trial feature; NOT GPU-qualified; NOT deployed**.
-Trial tag: `harbor.lab.tf/library/pico-dsgx10:2026.11.16-native-telemetry-trial-r3`.
+Historical trial tag (old exposition; not a build of this contract): `harbor.lab.tf/library/pico-dsgx10:2026.11.16-native-telemetry-trial-r3`.
 This revision closes teacher-forced slot accounting and aligns the HELP unit
 with the contract: entries, not rows. The immutable image digest and CPU test
 receipts are recorded outside source with the r3 build artifacts.
@@ -84,7 +84,8 @@ cross-field skew during concurrent updates. Scrapes never retry a writer seqlock
 
 Every sample has bounded `model_name`. Every rank endpoint sample also has `rank`.
 No request/session/user IDs, paths, prompts, tokens, arbitrary errors or revision
-strings are labels. All names below have the `pico:` prefix. Types `counter` and
+strings are labels. All names below have the `spark-dsf:` prefix. Scrape with UTF-8 metric-name validation and `allow-utf-8` escaping;
+metric names containing `-` are quoted in the text payload. Types `counter` and
 `histogram` retain their usual Prometheus reset and `_bucket/_count/_sum` semantics.
 
 ### Standard-aligned rank-zero metrics
@@ -124,7 +125,7 @@ strings are labels. All names below have the `pico:` prefix. Types `counter` and
 
 ### Frontend additions (9109 only)
 
-These are deliberately `pico:frontend_*`, not copies of the rank-zero metrics.
+These are deliberately `spark-dsf:frontend_*`, not copies of the rank-zero metrics.
 They must not be summed with engine accounting.
 
 | Name after `frontend_` | Type / extra labels | Meaning |
@@ -151,8 +152,8 @@ Reference conventions:
 [SGLang production metrics](https://docs.sglang.ai/references/production_metrics.html).
 This is semantic alignment, not a claim that unmodified vLLM dashboards work.
 
-* `pico:kv_cache_usage_perc` is intentionally **absent**, not 0 or a made-up
-  fraction. Pico has preallocated mixed-capacity sliding/compressed slot windows,
+* `spark-dsf:kv_cache_usage_perc` is intentionally **absent**, not 0 or a made-up
+  fraction. Spark DSF has preallocated mixed-capacity sliding/compressed slot windows,
   not a pageable vLLM block pool. Exact active-byte accounting is not implemented.
   Session snapshots, context-token limits and GPU memory usage are not substitutes.
   This metric is held at the escalation boundary; no extra inference locks or GPU

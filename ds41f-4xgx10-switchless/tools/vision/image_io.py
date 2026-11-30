@@ -28,7 +28,7 @@ def _url_bytes(url):
         conn = conn_cls(u.hostname, u.port, timeout=20)
         conn._create_connection = _connection_socket
         try:
-            conn.request('GET', (u.path or '/') + ('?'+u.query if u.query else ''), headers={'User-Agent':'pico-vision/1','Accept-Encoding':'identity'})
+            conn.request('GET', (u.path or '/') + ('?'+u.query if u.query else ''), headers={'User-Agent':'spark-dsf-vision/1','Accept-Encoding':'identity'})
             r = conn.getresponse()
             if r.status in (301,302,303,307,308):
                 loc = r.getheader('Location')

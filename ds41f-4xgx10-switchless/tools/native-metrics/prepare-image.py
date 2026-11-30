@@ -9,11 +9,12 @@ p.add_argument('--engine',required=True,type=pathlib.Path);p.add_argument('--fro
 p.add_argument('--source-revision',required=True);p.add_argument('--base-image',required=True)
 a=p.parse_args()
 assert re.fullmatch(r'[0-9a-f]{40}',a.source_revision), 'Need an immutable source commit'
-assert re.search(r'@sha256:[0-9a-f]{64}$',a.base_image), 'Need pinned baseline image'
-a.context.mkdir() # refuse an existing context; never overwrite a previous build
+assert re.search(r'^harbor[.]lab[.]tf/library/spark-dsf:[^@]+@sha256:[0-9a-f]{64}$',a.base_image), 'Need pinned baseline image'
 here=pathlib.Path(__file__).resolve().parent
 profile=json.loads(a.baseline_profile.read_text())
 assert profile.get('model') and profile.get('model_revision'), 'Missing model lineage'
+assert profile.get('image') == a.base_image, 'Profile and base image must agree'
+a.context.mkdir() # refuse an existing context; never overwrite a previous build
 for src,name,key in [(a.engine,'dsgb10_rank','engine_sha256'),(a.frontend,'dsfront','frontend_sha256')]:
     shutil.copyfile(src,a.context/name)
     profile[key]=hashlib.sha256(src.read_bytes()).hexdigest()
@@ -28,15 +29,15 @@ profile['telemetry']={'schema':1,'source_revision':a.source_revision,'base_image
     'measurement_changes':'none intended; GPU parity and regression NOT RUN'}
 profile['source_commit']=profile['patched_source_commit']=profile['frontend_source_commit']=a.source_revision
 s=a.baseline_entrypoint.read_text()
-engine="    children.append(subprocess.Popen(['stdbuf','-oL','-eL','/opt/pico/dsgb10_rank',*a]))"
+engine="    children.append(subprocess.Popen(['stdbuf','-oL','-eL','/opt/spark-dsf/dsgb10_rank',*a]))"
 assert s.count(engine)==1, 'Baseline engine launcher changed; review required'
 s=s.replace(engine,"""    # Metrics-only additions; preserve all baseline model/serving argv.
-    if '--metrics-listen' not in a:a+=['--metrics-listen',os.environ.get('PICO_ENGINE_METRICS_LISTEN','127.0.0.1:9108')]
+    if '--metrics-listen' not in a:a+=['--metrics-listen',os.environ.get('SPARK_DSF_ENGINE_METRICS_LISTEN','127.0.0.1:9108')]
     if '--metrics-model-name' not in a:a+=['--metrics-model-name','deepseek-v4.1-flash']
 """+engine)
 front="        if enabled:cmd+=['--vision-addr','127.0.0.1:18950']"
 assert s.count(front)==1, 'Baseline frontend launcher changed; review required'
-s=s.replace(front,"        cmd+=['--metrics-listen',os.environ.get('PICO_FRONTEND_METRICS_LISTEN','127.0.0.1:9109')]\n"+front)
+s=s.replace(front,"        cmd+=['--metrics-listen',os.environ.get('SPARK_DSF_FRONTEND_METRICS_LISTEN','127.0.0.1:9109')]\n"+front)
 compile(s,'entrypoint.py','exec')
 (a.context/'entrypoint.py').write_text(s)
 (a.context/'profile.json').write_text(json.dumps(profile,indent=2)+'\n')
