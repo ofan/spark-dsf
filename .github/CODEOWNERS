@@ -1,0 +1,12 @@
+# Advisory review routing only; no mandatory approval.
+/.github/ @ofan
+/.agents/ @ofan
+/.codex/ @ofan
+/.claude/ @ofan
+/AGENTS.md @ofan
+/CLAUDE.md @ofan
+/REVIEW.md @ofan
+/scripts/check.sh @ofan
+/ds41f-4xgx10-switchless/ @ofan
+/altar1-4xgx10-switchless/ @ofan
+/scripts/ @ofan
